@@ -37,6 +37,10 @@ class NightModeManager(
     private var isObserverRegistered = false
     private var isCarSignalObserverRegistered = false
     private var isCarSkinObserverRegistered = false
+    private var isReceiverRegistered = false
+    @Volatile private var isActive = false
+    internal var carNightStrictReader: (Context) -> Boolean? = Companion::readCarNightStrict
+    internal var sunNightOverride: (() -> Boolean)? = null
     
     private val handler = Handler(Looper.getMainLooper())
 
@@ -77,8 +81,9 @@ class NightModeManager(
     // The car's lights have no change callback here: read them every few seconds, as MG4Dash does.
     private val lightsPoll = object : Runnable {
         override fun run() {
+            if (!isActive) return
             update(debounce = false)
-            handler.postDelayed(this, LIGHTS_POLL_MS)
+            if (isActive) handler.postDelayed(this, LIGHTS_POLL_MS)
         }
     }
 
@@ -97,13 +102,18 @@ class NightModeManager(
     }
 
     fun start() {
+        isActive = true
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
             addAction(LocationUpdateIntent.action)
         }
-        
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        
+
+        if (!isReceiverRegistered) {
+            isReceiverRegistered = ignoreDeadBinder("NightModeManager.registerReceiver") {
+                ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            }
+        }
+
         // Initial setup of sensors/observers based on current settings
         refreshListeners()
 
@@ -114,25 +124,29 @@ class NightModeManager(
     }
 
     fun stop() {
-        try { context.unregisterReceiver(receiver) } catch (e: Exception) {}
+        isActive = false
+        handler.removeCallbacks(debounceRunnable)
+        handler.removeCallbacks(lightsPoll)
+        if (isReceiverRegistered) {
+            try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
+            isReceiverRegistered = false
+        }
         if (isSensorRegistered) {
-            sensorManager.unregisterListener(this)
+            try { sensorManager.unregisterListener(this) } catch (_: Exception) {}
             isSensorRegistered = false
         }
         if (isObserverRegistered) {
-            context.contentResolver.unregisterContentObserver(brightnessObserver)
+            try { context.contentResolver.unregisterContentObserver(brightnessObserver) } catch (_: Exception) {}
             isObserverRegistered = false
         }
         if (isCarSignalObserverRegistered) {
-            context.contentResolver.unregisterContentObserver(carSignalObserver)
+            try { context.contentResolver.unregisterContentObserver(carSignalObserver) } catch (_: Exception) {}
             isCarSignalObserverRegistered = false
         }
         if (isCarSkinObserverRegistered) {
-            context.contentResolver.unregisterContentObserver(carSkinObserver)
+            try { context.contentResolver.unregisterContentObserver(carSkinObserver) } catch (_: Exception) {}
             isCarSkinObserverRegistered = false
         }
-        handler.removeCallbacks(debounceRunnable)
-        handler.removeCallbacks(lightsPoll)
     }
 
     fun resendCurrentState() {
@@ -150,72 +164,80 @@ class NightModeManager(
         // 1. Light Sensor
         if (settings.nightMode == Settings.NightMode.LIGHT_SENSOR) {
             if (!isSensorRegistered && lightSensor != null) {
-                sensorManager.registerListener(this, lightSensor, SensorManager.SENSOR_DELAY_NORMAL)
-                isSensorRegistered = true
+                isSensorRegistered = ignoreDeadBinder("NightModeManager.registerSensor") {
+                    sensorManager.registerListener(this, lightSensor, SensorManager.SENSOR_DELAY_NORMAL)
+                }
             }
-        } else {
-            if (isSensorRegistered) {
+        } else if (isSensorRegistered) {
+            isSensorRegistered = false
+            ignoreDeadBinder("NightModeManager.unregisterSensor") {
                 sensorManager.unregisterListener(this)
-                isSensorRegistered = false
             }
         }
 
         // 2. Brightness Observer
         if (settings.nightMode == Settings.NightMode.SCREEN_BRIGHTNESS) {
             if (!isObserverRegistered) {
-                context.contentResolver.registerContentObserver(
-                    SystemSettings.System.getUriFor(SystemSettings.System.SCREEN_BRIGHTNESS),
-                    false,
-                    brightnessObserver
-                )
-                if (Build.VERSION.SDK_INT >= 28) {
+                isObserverRegistered = ignoreDeadBinder("NightModeManager.registerBrightnessObserver") {
                     context.contentResolver.registerContentObserver(
-                        SystemSettings.System.getUriFor("screen_brightness_float"),
+                        SystemSettings.System.getUriFor(SystemSettings.System.SCREEN_BRIGHTNESS),
                         false,
                         brightnessObserver
                     )
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        context.contentResolver.registerContentObserver(
+                            SystemSettings.System.getUriFor("screen_brightness_float"),
+                            false,
+                            brightnessObserver
+                        )
+                    }
                 }
-                isObserverRegistered = true
             }
-        } else {
-            if (isObserverRegistered) {
+        } else if (isObserverRegistered) {
+            isObserverRegistered = false
+            ignoreDeadBinder("NightModeManager.unregisterBrightnessObserver") {
                 context.contentResolver.unregisterContentObserver(brightnessObserver)
-                isObserverRegistered = false
             }
         }
 
         // 3. Car Headlight Signal Observer (Settings.System.car_mode: 0 = day, 1 = night)
         if (settings.nightMode == Settings.NightMode.CAR_SIGNAL) {
             if (!isCarSignalObserverRegistered) {
-                context.contentResolver.registerContentObserver(
-                    SystemSettings.System.getUriFor("car_mode"),
-                    false,
-                    carSignalObserver
-                )
-                isCarSignalObserverRegistered = true
+                isCarSignalObserverRegistered = ignoreDeadBinder("NightModeManager.registerCarSignalObserver") {
+                    context.contentResolver.registerContentObserver(
+                        SystemSettings.System.getUriFor("car_mode"),
+                        false,
+                        carSignalObserver
+                    )
+                }
             }
-        } else {
-            if (isCarSignalObserverRegistered) {
+        } else if (isCarSignalObserverRegistered) {
+            isCarSignalObserverRegistered = false
+            ignoreDeadBinder("NightModeManager.unregisterCarSignalObserver") {
                 context.contentResolver.unregisterContentObserver(carSignalObserver)
-                isCarSignalObserverRegistered = false
             }
         }
 
         // 4. The car's lights, for Auto (Like the car)
         handler.removeCallbacks(lightsPoll)
-        if (settings.nightMode == Settings.NightMode.AUTO) handler.postDelayed(lightsPoll, LIGHTS_POLL_MS)
+        if (isActive && settings.nightMode == Settings.NightMode.AUTO) {
+            handler.postDelayed(lightsPoll, LIGHTS_POLL_MS)
+        }
 
         // 5. The car's day/night skin, for Auto on cars that have one
         if (settings.nightMode == Settings.NightMode.AUTO && carSkinNight(context) != null) {
             if (!isCarSkinObserverRegistered) {
-                context.contentResolver.registerContentObserver(
-                    SystemSettings.System.getUriFor(CAR_SKIN_KEY), false, carSkinObserver
-                )
-                isCarSkinObserverRegistered = true
+                isCarSkinObserverRegistered = ignoreDeadBinder("NightModeManager.registerCarSkinObserver") {
+                    context.contentResolver.registerContentObserver(
+                        SystemSettings.System.getUriFor(CAR_SKIN_KEY), false, carSkinObserver
+                    )
+                }
             }
         } else if (isCarSkinObserverRegistered) {
-            context.contentResolver.unregisterContentObserver(carSkinObserver)
             isCarSkinObserverRegistered = false
+            ignoreDeadBinder("NightModeManager.unregisterCarSkinObserver") {
+                context.contentResolver.unregisterContentObserver(carSkinObserver)
+            }
         }
     }
 
@@ -230,28 +252,59 @@ class NightModeManager(
         private const val LIGHTS_POLL_MS = 3_000L
 
         /**
+         * Reads `SKIN_THEME_CONFIG` (0 = dark, 1 = light). Returns `null` when the head unit does
+         * not expose the key, and rethrows dead-Binder failures so [update] does not treat a dead
+         * system server as an absent car key.
+         */
+        internal fun readCarSkinNight(context: Context): Boolean? = try {
+            SystemSettings.System.getInt(context.contentResolver, CAR_SKIN_KEY) == 0
+        } catch (e: Exception) {
+            if (e.isDeadBinder()) throw e
+            null
+        }
+
+        internal fun readCarNightStrict(context: Context): Boolean? =
+            try { com.evsuite.hardware.EVHardware.getLightsOn() } catch (e: Throwable) {
+                if (e.isDeadBinder()) throw e
+                null
+            } ?: readCarSkinNight(context)
+
+        internal fun resolveAutoNightStrict(
+            context: Context,
+            settings: Settings,
+            sunNight: () -> Boolean,
+            carNightReader: (Context) -> Boolean? = ::readCarNightStrict,
+        ): Boolean {
+            val car = carNightReader(context) ?: return sunNight()
+            return car || (settings.hasSunriseLocation && sunNight())
+        }
+
+        /**
          * Like the car: the lights first (the skin can be pinned to dark or light in the car's
          * settings and then never follows them), then the car's skin, else null.
          */
-        fun carNight(context: Context): Boolean? =
-            try { com.evsuite.hardware.EVHardware.getLightsOn() } catch (_: Throwable) { null }
-                ?: carSkinNight(context)
+        fun carNight(context: Context): Boolean? = try {
+            readCarNightStrict(context)
+        } catch (e: Exception) {
+            if (e.isDeadBinder()) null else throw e
+        }
 
         /**
          * Like the car: dark when the car's lights are on, and also from sunset to sunrise (as
          * MG4Dash does), so stopping with the lights off at night stays dark. The sun only counts
          * with a real position; without the car's lights at all, the sun decides alone.
          */
-        fun autoNight(context: Context, settings: Settings, sunNight: () -> Boolean): Boolean {
-            val car = carNight(context) ?: return sunNight()
-            return car || (settings.hasSunriseLocation && sunNight())
+        fun autoNight(context: Context, settings: Settings, sunNight: () -> Boolean): Boolean = try {
+            resolveAutoNightStrict(context, settings, sunNight)
+        } catch (e: Exception) {
+            if (e.isDeadBinder()) sunNight() else throw e
         }
 
         /** True at night, false by day, null on a head unit without the key. */
         fun carSkinNight(context: Context): Boolean? = try {
-            SystemSettings.System.getInt(context.contentResolver, CAR_SKIN_KEY) == 0
-        } catch (_: Exception) {
-            null
+            readCarSkinNight(context)
+        } catch (e: Exception) {
+            if (e.isDeadBinder()) null else throw e
         }
     }
 
@@ -261,66 +314,81 @@ class NightModeManager(
         val threshold = settings.nightModeThresholdLux
         val thresholdBrightness = settings.nightModeThresholdBrightness
 
-        when (settings.nightMode) {
-            Settings.NightMode.LOCATION -> {
-                // Dark/light depending on the saved place the device is inside, or the
-                // user's outside-places default when outside all of them.
-                isNight = com.andrerinas.openheadunit.location.GeofenceLocation
-                    .resolveNight(context, settings)
-            }
-            Settings.NightMode.LIGHT_SENSOR -> {
-                if (currentLux >= 0) {
-                    // Hysteresis Logic
-                    val hyst = 10.0f // 5 Lux buffer
-                    val currentIsNight = lastEmittedValue ?: false
-                    
-                    isNight = if (currentIsNight) {
-                        currentLux < (threshold + hyst)
-                    } else {
-                        currentLux < threshold
-                    }
+        try {
+            when (settings.nightMode) {
+                Settings.NightMode.LOCATION -> {
+                    // Dark/light depending on the saved place the device is inside, or the
+                    // user's outside-places default when outside all of them.
+                    isNight = com.andrerinas.openheadunit.location.GeofenceLocation
+                        .resolveNight(context, settings)
                 }
-            }
-            Settings.NightMode.SCREEN_BRIGHTNESS -> {
-                currentBrightness = readBrightness()
-                if (currentBrightness >= 0) {
-                    val hyst = 10
-                    val currentIsNight = lastEmittedValue ?: false
+                Settings.NightMode.LIGHT_SENSOR -> {
+                    if (currentLux >= 0) {
+                        // Hysteresis Logic
+                        val hyst = 10.0f // 5 Lux buffer
+                        val currentIsNight = lastEmittedValue ?: false
 
-                    isNight = if (currentIsNight) {
-                        currentBrightness < (thresholdBrightness + hyst)
-                    } else {
-                        currentBrightness < thresholdBrightness
+                        isNight = if (currentIsNight) {
+                            currentLux < (threshold + hyst)
+                        } else {
+                            currentLux < threshold
+                        }
                     }
-                    AppLog.d("NightModeManager: SCREEN_BRIGHTNESS brightness=$currentBrightness threshold=$thresholdBrightness isNight=$isNight")
-                } else {
-                    AppLog.w("NightModeManager: SCREEN_BRIGHTNESS read failed; keeping previous state")
-                    isNight = lastEmittedValue ?: false
+                }
+                Settings.NightMode.SCREEN_BRIGHTNESS -> {
+                    currentBrightness = readBrightness()
+                    if (currentBrightness >= 0) {
+                        val hyst = 10
+                        val currentIsNight = lastEmittedValue ?: false
+
+                        isNight = if (currentIsNight) {
+                            currentBrightness < (thresholdBrightness + hyst)
+                        } else {
+                            currentBrightness < thresholdBrightness
+                        }
+                        AppLog.d("NightModeManager: SCREEN_BRIGHTNESS brightness=$currentBrightness threshold=$thresholdBrightness isNight=$isNight")
+                    } else {
+                        AppLog.w("NightModeManager: SCREEN_BRIGHTNESS read failed; keeping previous state")
+                        isNight = lastEmittedValue ?: false
+                    }
+                }
+                Settings.NightMode.CAR_SIGNAL -> {
+                    // Many Chinese aftermarket head units (e.g. OLEDPRO) expose the car's
+                    // ILL+ headlight signal as Settings.System.car_mode (0 = day, 1 = night).
+                    val carMode = try {
+                        SystemSettings.System.getInt(context.contentResolver, "car_mode")
+                    } catch (e: Exception) {
+                        if (e.isDeadBinder()) throw e
+                        -1
+                    }
+                    if (carMode >= 0) {
+                        isNight = carMode != 0
+                        AppLog.d("NightModeManager: CAR_SIGNAL car_mode=$carMode isNight=$isNight")
+                    } else {
+                        AppLog.w("NightModeManager: CAR_SIGNAL key 'car_mode' not present; keeping previous state")
+                        isNight = lastEmittedValue ?: false
+                    }
+                }
+                // Auto follows the car's own day/night skin where there is one.
+                Settings.NightMode.AUTO -> {
+                    isNight = resolveAutoNightStrict(
+                        context,
+                        settings,
+                        sunNightOverride ?: { nightModeCalculator.isSunriseSunsetNight },
+                        carNightStrictReader,
+                    )
+                }
+                // Delegate to standard calculator for other modes (Day, Night, Manual)
+                else -> {
+                    // Ensure calculator has latest settings reference/values
+                    isNight = nightModeCalculator.current
                 }
             }
-            Settings.NightMode.CAR_SIGNAL -> {
-                // Many Chinese aftermarket head units (e.g. OLEDPRO) expose the car's
-                // ILL+ headlight signal as Settings.System.car_mode (0 = day, 1 = night).
-                val carMode = try {
-                    SystemSettings.System.getInt(context.contentResolver, "car_mode")
-                } catch (_: Exception) { -1 }
-                if (carMode >= 0) {
-                    isNight = carMode != 0
-                    AppLog.d("NightModeManager: CAR_SIGNAL car_mode=$carMode isNight=$isNight")
-                } else {
-                    AppLog.w("NightModeManager: CAR_SIGNAL key 'car_mode' not present; keeping previous state")
-                    isNight = lastEmittedValue ?: false
-                }
-            }
-            // Auto follows the car's own day/night skin where there is one.
-            Settings.NightMode.AUTO -> {
-                isNight = autoNight(context, settings) { nightModeCalculator.isSunriseSunsetNight }
-            }
-            // Delegate to standard calculator for other modes (Day, Night, Manual)
-            else -> {
-                // Ensure calculator has latest settings reference/values
-                isNight = nightModeCalculator.current
-            }
+        } catch (e: Exception) {
+            if (!e.isDeadBinder()) throw e
+            // Keep lastEmittedValue untouched and skip onUpdate/sendBroadcast while system_server is dead.
+            runCatching { AppLog.w("NightModeManager: read failed (system binder dead); keeping previous state") }
+            return
         }
 
         // Apply
@@ -375,12 +443,18 @@ class NightModeManager(
                 if (!f.isNaN()) {
                     return (f * 255f).toInt().coerceIn(0, 255)
                 }
-            } catch (_: Exception) { /* fall through to integer */ }
+            } catch (e: Exception) {
+                if (e.isDeadBinder()) throw e
+                /* fall through to integer */
+            }
         }
         return try {
             SystemSettings.System.getInt(
                 context.contentResolver, SystemSettings.System.SCREEN_BRIGHTNESS
             ).coerceIn(0, 255)
-        } catch (_: Exception) { -1 }
+        } catch (e: Exception) {
+            if (e.isDeadBinder()) throw e
+            -1
+        }
     }
 }

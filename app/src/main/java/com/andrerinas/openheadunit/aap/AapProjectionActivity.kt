@@ -47,6 +47,7 @@ import com.andrerinas.openheadunit.utils.ToastUtils
 import com.andrerinas.openheadunit.view.OverlayTouchView
 import com.andrerinas.openheadunit.utils.HeadUnitScreenConfig
 import com.andrerinas.openheadunit.utils.SystemUI
+import com.andrerinas.openheadunit.utils.safeSendBroadcast
 import com.andrerinas.openheadunit.aap.AapService
 import android.content.IntentFilter
 import com.andrerinas.openheadunit.view.ProjectionViewScaler
@@ -438,12 +439,12 @@ class AapProjectionActivity : SurfaceActivity(), IProjectionView.Callbacks, Vide
                 setFullscreen()
             }
             if (sensorRefresh) {
-                sendBroadcast(Intent(AapService.ACTION_REFRESH_SENSORS).apply {
+                safeSendBroadcast(Intent(AapService.ACTION_REFRESH_SENSORS).apply {
                     setPackage(packageName)
                 })
             }
             if (needsAudioRestart) {
-                sendBroadcast(Intent(AapService.ACTION_RESTART_AUDIO).apply {
+                safeSendBroadcast(Intent(AapService.ACTION_RESTART_AUDIO).apply {
                     setPackage(packageName)
                 })
             }
@@ -1028,7 +1029,7 @@ class AapProjectionActivity : SurfaceActivity(), IProjectionView.Callbacks, Vide
         }
 
         // Request current night mode state for initial desaturation
-        sendBroadcast(Intent(AapService.ACTION_REQUEST_NIGHT_MODE_UPDATE).apply {
+        safeSendBroadcast(Intent(AapService.ACTION_REQUEST_NIGHT_MODE_UPDATE).apply {
             setPackage(packageName)
         })
 

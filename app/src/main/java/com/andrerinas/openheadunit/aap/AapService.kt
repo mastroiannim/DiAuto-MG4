@@ -48,6 +48,8 @@ import com.andrerinas.openheadunit.location.GpsLocationService
 import com.andrerinas.openheadunit.utils.LocaleHelper
 import com.andrerinas.openheadunit.utils.LogExporter
 import com.andrerinas.openheadunit.utils.NightModeManager
+import com.andrerinas.openheadunit.utils.ignoreDeadBinder
+import com.andrerinas.openheadunit.utils.safeSendBroadcast
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import android.graphics.Bitmap
@@ -634,6 +636,7 @@ class AapService : Service(), UsbReceiver.Listener {
                 }
                 Intent.ACTION_SHUTDOWN -> {
                     AppLog.i("WakeDetect: SHUTDOWN (system shutting down, not hibernating)")
+                    nightModeManager?.stop()
                     tearDownBeforeShutdown { goAsync() }
                 }
                 else -> {
@@ -835,6 +838,7 @@ class AapService : Service(), UsbReceiver.Listener {
     /** Initialises [NightModeManager] and forwards night-mode changes to Android Auto via AAP. */
     private fun setupNightMode() {
         nightModeManager = NightModeManager(this, App.provide(this).settings) { isNight ->
+            if (isDestroying) return@NightModeManager
             AppLog.i("NightMode update: $isNight")
             commManager.send(NightModeEvent(isNight))
             // Also notify local components (for AA monochrome filter)
@@ -842,7 +846,7 @@ class AapService : Service(), UsbReceiver.Listener {
                 setPackage(packageName)
                 putExtra("isNight", isNight)
             }
-            sendBroadcast(intent)
+            safeSendBroadcast(intent)
         }
     }
 
@@ -893,7 +897,7 @@ class AapService : Service(), UsbReceiver.Listener {
                             this@AapService, commManager.isWirelessSession)
                         accessoryHandshakeFailures = 0
                         automaticReconnectAttempts = 0
-                        sendBroadcast(Intent(ACTION_REQUEST_NIGHT_MODE_UPDATE).apply {
+                        safeSendBroadcast(Intent(ACTION_REQUEST_NIGHT_MODE_UPDATE).apply {
                             setPackage(packageName)
                         })
                     }
@@ -1084,7 +1088,7 @@ class AapService : Service(), UsbReceiver.Listener {
 
         // Start GpsLocationService and NightModeManager sensor tracking
         AppLog.i("AapService: Starting GpsLocationService and NightModeManager since connection is established")
-        startService(GpsLocationService.intent(this))
+        ignoreDeadBinder("startService(GpsLocationService)") { startService(GpsLocationService.intent(this)) }
         nightModeManager?.start()
 
         serviceScope.launch { commManager.startHandshake() }
@@ -1491,7 +1495,7 @@ class AapService : Service(), UsbReceiver.Listener {
 
         // Stop GpsLocationService and NightModeManager sensor tracking
         AppLog.i("AapService: Stopping GpsLocationService and NightModeManager since connection is disconnected")
-        stopService(GpsLocationService.intent(this))
+        ignoreDeadBinder("stopService(GpsLocationService)") { stopService(GpsLocationService.intent(this)) }
         nightModeManager?.stop()
 
         // Release any permanent audio focus we may have requested when connected
@@ -1897,7 +1901,7 @@ class AapService : Service(), UsbReceiver.Listener {
         }
 
         releaseWifiLock()
-        stopForeground(true)
+        ignoreDeadBinder("stopForeground") { stopForeground(true) }
         stopWirelessServer()
         try {
             mediaSession?.let {
@@ -1910,7 +1914,7 @@ class AapService : Service(), UsbReceiver.Listener {
         mediaSession = null
         commManager.destroy()
         nightModeManager?.stop()
-        stopService(GpsLocationService.intent(this))
+        ignoreDeadBinder("stopService(GpsLocationService)") { stopService(GpsLocationService.intent(this)) }
         try {
             unregisterReceiver(nightModeUpdateReceiver)
             unregisterReceiver(sensorRefreshReceiver)
@@ -1954,12 +1958,12 @@ class AapService : Service(), UsbReceiver.Listener {
         // Handle stop before re-posting the notification to avoid a flash
         if (intent?.action == ACTION_STOP_SERVICE) {
             AppLog.i("Stop action received. Broadcasting finish request to activities.")
-            sendBroadcast(Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
+            safeSendBroadcast(Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
                 setPackage(packageName)
             })
             isDestroying = true
             if (commManager.isConnected) commManager.disconnect(sendByeBye = true)
-            stopForeground(true)
+            ignoreDeadBinder("stopForeground") { stopForeground(true) }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -3314,7 +3318,7 @@ class AapService : Service(), UsbReceiver.Listener {
 
     private fun publishAutoConnectStatus(text: String) {
         com.andrerinas.openheadunit.main.MainActivity.autoConnectStatusText = text
-        sendBroadcast(Intent(ACTION_AUTO_CONNECT_STATUS).apply {
+        safeSendBroadcast(Intent(ACTION_AUTO_CONNECT_STATUS).apply {
             setPackage(packageName)
             putExtra(EXTRA_AUTO_CONNECT_STATUS, text)
         })

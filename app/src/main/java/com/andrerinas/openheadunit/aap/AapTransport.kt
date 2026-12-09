@@ -28,6 +28,7 @@ import com.andrerinas.openheadunit.main.BackgroundNotification
 import com.andrerinas.openheadunit.ssl.SingleKeyKeyManager
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.Settings
+import com.andrerinas.openheadunit.utils.safeSendBroadcast
 import com.andrerinas.openheadunit.aap.protocol.proto.Control
 import com.andrerinas.openheadunit.aap.protocol.proto.MediaPlayback
 
@@ -745,7 +746,7 @@ class AapTransport(
         if (keyCode == KeyEvent.KEYCODE_N) {
             val intent = Intent(AapService.ACTION_REQUEST_NIGHT_MODE_UPDATE)
             intent.setPackage(context.packageName)
-            context.sendBroadcast(intent)
+            context.safeSendBroadcast(intent)
             return
         }
 
@@ -825,7 +826,7 @@ class AapTransport(
 
     internal fun gainVideoFocus() {
         // Explicit package: system UID must not send implicit non-protected broadcasts.
-        context.sendBroadcast(
+        context.safeSendBroadcast(
             ProjectionActivityRequest().apply { setPackage(context.packageName) },
         )
     }

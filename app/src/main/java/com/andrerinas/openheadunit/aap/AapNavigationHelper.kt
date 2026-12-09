@@ -14,6 +14,7 @@ import com.andrerinas.openheadunit.aap.protocol.proto.NavigationStatus.NextTurnD
 import com.andrerinas.openheadunit.aap.protocol.proto.NavigationStatus.NextTurnDetail.Side as LegacySide
 import com.andrerinas.openheadunit.contract.NavigationUpdateIntent
 import com.andrerinas.openheadunit.utils.AppLog
+import com.andrerinas.openheadunit.utils.safeSendBroadcast
 
 class AapNavigationHelper(
     private val context: Context
@@ -81,7 +82,7 @@ class AapNavigationHelper(
             totalTimeSeconds = prepared.totalTimeSeconds,
             estimatedArrival = prepared.estimatedArrival
         )
-        context.applicationContext.sendBroadcast(intent,
+        context.applicationContext.safeSendBroadcast(intent,
             if (com.andrerinas.openheadunit.BuildConfig.DEBUG)
                 com.andrerinas.openheadunit.BuildConfig.APPLICATION_ID + ".permission.NAVIGATION_UPDATE"
             else NavigationUpdateIntent.BROADCAST_PERMISSION)

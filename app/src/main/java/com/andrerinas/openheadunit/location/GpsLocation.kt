@@ -14,6 +14,7 @@ import androidx.core.content.PermissionChecker
 import com.andrerinas.openheadunit.App
 import com.andrerinas.openheadunit.contract.LocationUpdateIntent
 import com.andrerinas.openheadunit.utils.AppLog
+import com.andrerinas.openheadunit.utils.safeSendBroadcast
 
 class GpsLocation constructor(private val context: Context): LocationListener {
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -61,7 +62,7 @@ class GpsLocation constructor(private val context: Context): LocationListener {
                         time = System.currentTimeMillis()
                         elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
                     }
-                    context.sendBroadcast(LocationUpdateIntent(refreshed).setPackage(context.packageName))
+                    context.safeSendBroadcast(LocationUpdateIntent(refreshed).setPackage(context.packageName))
                 }
                 // ageMs < RESEND_INTERVAL_MS: a real fix just went out; nothing to stand in for.
             }
@@ -126,7 +127,7 @@ class GpsLocation constructor(private val context: Context): LocationListener {
         // first one in a session.
         staleFixReported = false
         LocationHolder.update(location)
-        context.sendBroadcast(LocationUpdateIntent(location).setPackage(context.packageName))
+        context.safeSendBroadcast(LocationUpdateIntent(location).setPackage(context.packageName))
     }
 
     override fun onStatusChanged(provider: String, status: Int, extras: Bundle) {

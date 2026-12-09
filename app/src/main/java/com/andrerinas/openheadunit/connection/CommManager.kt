@@ -15,6 +15,8 @@ import com.andrerinas.openheadunit.main.BackgroundNotification
 import com.andrerinas.openheadunit.ssl.SingleKeyKeyManager
 import com.andrerinas.openheadunit.utils.Settings
 import com.andrerinas.openheadunit.utils.HeadUnitScreenConfig
+import com.andrerinas.openheadunit.utils.ignoreDeadBinder
+import com.andrerinas.openheadunit.utils.safeSendBroadcast
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import com.andrerinas.openheadunit.decoder.AudioDecoder
@@ -484,23 +486,29 @@ class CommManager(
         // Transport already quit on its own — no ByeByeRequest needed (connection is dead).
         _disconnectJob = _scope.launch { doDisconnect(sendByeBye = false) }
         if (settings.killOnDisconnect) {
-            context.sendBroadcast(android.content.Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
-                setPackage(context.packageName)
-            })
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                // Stop the foreground service first to remove the notification
-                val stopIntent = android.content.Intent(context, com.andrerinas.openheadunit.aap.AapService::class.java).apply {
-                    action = com.andrerinas.openheadunit.aap.AapService.ACTION_STOP_SERVICE
-                }
-                com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy = true
-                context.stopService(stopIntent)
-                // Finish all tasks (API 21+)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            killOnDisconnectTeardown()
+        }
+    }
+
+    private fun killOnDisconnectTeardown() {
+        context.safeSendBroadcast(android.content.Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
+            setPackage(context.packageName)
+        })
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            // Stop the foreground service first to remove the notification
+            val stopIntent = android.content.Intent(context, com.andrerinas.openheadunit.aap.AapService::class.java).apply {
+                action = com.andrerinas.openheadunit.aap.AapService.ACTION_STOP_SERVICE
+            }
+            com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy = true
+            ignoreDeadBinder("stopService(AapService)") { context.stopService(stopIntent) }
+            // Finish all tasks (API 21+)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                ignoreDeadBinder("finishAndRemoveTask") {
                     val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
                     activityManager.appTasks.forEach { it.finishAndRemoveTask() }
                 }
-            }, 500)
-        }
+            }
+        }, 500)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -825,22 +833,7 @@ class CommManager(
         }
         _disconnectJob = _scope.launch { doDisconnect(sendByeBye) }
         if (settings.killOnDisconnect) {
-            context.sendBroadcast(android.content.Intent("com.andrerinas.openheadunit.ACTION_FINISH_ACTIVITIES").apply {
-                setPackage(context.packageName)
-            })
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                // Stop the foreground service first to remove the notification
-                val stopIntent = android.content.Intent(context, com.andrerinas.openheadunit.aap.AapService::class.java).apply {
-                    action = com.andrerinas.openheadunit.aap.AapService.ACTION_STOP_SERVICE
-                }
-                com.andrerinas.openheadunit.aap.AapService.killProcessOnDestroy = true
-                context.stopService(stopIntent)
-                // Finish all tasks (API 21+)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                    activityManager.appTasks.forEach { it.finishAndRemoveTask() }
-                }
-            }, 500)
+            killOnDisconnectTeardown()
         }
     }
 

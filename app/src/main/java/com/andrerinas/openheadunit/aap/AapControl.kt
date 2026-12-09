@@ -19,6 +19,7 @@ import com.andrerinas.openheadunit.decoder.VideoDecoder
 import com.andrerinas.openheadunit.location.LocationHolder
 import com.andrerinas.openheadunit.utils.AppLog
 import com.andrerinas.openheadunit.utils.Settings
+import com.andrerinas.openheadunit.utils.safeSendBroadcast
 
 interface AapControl {
     fun execute(message: AapMessage): Int
@@ -269,7 +270,7 @@ internal class AapControlSensor(
             AppLog.i("Night sensor requested. Triggering immediate update.")
             val intent = Intent(AapService.ACTION_REQUEST_NIGHT_MODE_UPDATE)
             intent.setPackage(context.packageName)
-            context.sendBroadcast(intent)
+            context.safeSendBroadcast(intent)
         }
 
         if (request.type == Sensors.SensorType.LOCATION && settings.useGpsForNavigation) {
