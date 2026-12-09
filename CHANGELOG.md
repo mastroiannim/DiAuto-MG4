@@ -1,3 +1,9 @@
+# DiAuto MG4+ 2.3.3
+
+- Fixed a `DeadSystemException` crash in `AapService` when the night-mode polling timer broadcasts a theme change while Android's `system_server` is dead or shutting down.
+- Kept the previous night-mode state on dead-Binder errors instead of falling back to sunrise/sunset and emitting spurious broadcasts, and stopped night-mode polling on `ACTION_SHUTDOWN`.
+- Guarded internal service/activity broadcasts and location service lifecycle calls against dead system Binders.
+
 # DiAuto MG4+ 2.3.2
 
 - Fixed wireless disconnects caused by misreported partial socket reads and by handshake responses discarded when TCP delivered them together with another message.
